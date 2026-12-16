@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
-from .routers import imports
+from .routers import analytics, imports
 
 Base.metadata.create_all(engine)
 
@@ -14,6 +14,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(imports.router)
+app.include_router(analytics.router)
 
 
 @app.get("/health")
