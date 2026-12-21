@@ -8,11 +8,13 @@ COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
 
 RUN useradd --system --uid 10001 --no-create-home app && mkdir /data && chown app /data
+COPY alembic.ini entrypoint.sh ./
+COPY migrations ./migrations
 COPY app ./app
 USER app
 
 VOLUME /data
 EXPOSE 8000
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
-  CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
+  CMD python -c "import os, urllib.request as u; u.urlopen('http://127.0.0.1:%s/health' % os.getenv('PORT', '8000'), timeout=2)"
+CMD ["./entrypoint.sh"]
