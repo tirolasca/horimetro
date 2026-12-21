@@ -2,6 +2,7 @@ import json
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,8 +11,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from . import settings
-from .database import Base, SessionLocal, engine
-from .routers import analytics, imports
+from .database import SessionLocal
+from .routers import analytics, audit_log, auth, exports, imports, people, projects, time_entries, users
+from .services import accounts
 
 logging.basicConfig(level=settings.LOG_LEVEL, format="%(message)s")
 log = logging.getLogger("horimetro")
@@ -21,14 +23,21 @@ def _log(event: str, **fields) -> None:
     log.info(json.dumps({"event": event, **fields}, ensure_ascii=False, default=str))
 
 
-Base.metadata.create_all(engine)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    with SessionLocal() as db:
+        if accounts.bootstrap_admin(db, settings.BOOTSTRAP_ORG_NAME, settings.BOOTSTRAP_ADMIN_EMAIL,
+                                    settings.BOOTSTRAP_ADMIN_PASSWORD):
+            _log("bootstrap_admin_created", email=settings.BOOTSTRAP_ADMIN_EMAIL)
+    yield
 
-app = FastAPI(title="Horímetro", version="1.1.0")
+
+app = FastAPI(title="Horímetro", version="2.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-Request-ID"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
 
 
@@ -54,8 +63,8 @@ async def validation_error(_: Request, exc: RequestValidationError):
     return JSONResponse({"detail": "Parâmetros inválidos: " + "; ".join(problems)}, status_code=422)
 
 
-app.include_router(imports.router)
-app.include_router(analytics.router)
+for module in (auth, users, projects, people, time_entries, imports, analytics, exports, audit_log):
+    app.include_router(module.router)
 
 
 @app.get("/health", tags=["ops"])
