@@ -1,10 +1,10 @@
-import os
-
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./burn.db")
+from . import settings
+
+DATABASE_URL = settings.DATABASE_URL
 
 _kwargs: dict = {"connect_args": {"check_same_thread": False}}
 if DATABASE_URL in ("sqlite://", "sqlite:///:memory:"):
