@@ -1,0 +1,41 @@
+# Blueprint do Render (https://render.com/docs/blueprint-spec). NÃO validado: revise planos e valores antes de aplicar.
+databases:
+  - name: horimetro-db
+    databaseName: horimetro
+    user: horimetro
+
+services:
+  - type: web
+    name: horimetro-api
+    runtime: docker
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase: { name: horimetro-db, property: connectionString }
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false            # URL do site, ex.: https://horimetro-web.onrender.com
+      - key: BOOTSTRAP_ORG_NAME
+        sync: false
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+
+  - type: web
+    name: horimetro-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        sync: false            # URL da API, ex.: https://horimetro-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
