@@ -1,9 +1,12 @@
+# Desenvolvimento local (SQLite). Para produção use docker-compose.prod.yml.
 services:
   backend:
     build: ./backend
     environment:
       CORS_ORIGINS: http://localhost:8080
-      LOG_LEVEL: INFO
+      BOOTSTRAP_ORG_NAME: Empresa Demo
+      BOOTSTRAP_ADMIN_EMAIL: admin@horimetro.local
+      BOOTSTRAP_ADMIN_PASSWORD: horimetro-dev-123   # apenas desenvolvimento
     volumes:
       - horimetro-data:/data
     ports:
