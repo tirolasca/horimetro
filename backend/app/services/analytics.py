@@ -93,8 +93,11 @@ def alerts(db: Session, today: date) -> list[dict]:
     return sorted(items, key=lambda r: (-_SEVERITY[burn.Status(r["status"])], -r["consumed_pct"]))
 
 
-def overallocation(db: Session, week: str | None = None) -> list[dict]:
-    rows = db.execute(select(Person.name, TimeEntry.date, TimeEntry.hours).join(TimeEntry)).all()
+def overallocation(db: Session, week: str | None = None, today: date | None = None) -> list[dict]:
+    query = select(Person.name, TimeEntry.date, TimeEntry.hours).join(TimeEntry)
+    if today is not None:
+        query = query.where(TimeEntry.date <= today)
+    rows = db.execute(query).all()
     capacity = {p.name: p.weekly_capacity for p in db.scalars(select(Person))}
     found = burn.find_overallocation([(n, d, h) for n, d, h in rows], capacity)
     return [r for r in found if week is None or r["week"] == week]

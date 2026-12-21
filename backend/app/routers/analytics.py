@@ -33,5 +33,5 @@ def list_alerts(as_of: date | None = None, db: Session = Depends(get_db)):
 
 
 @router.get("/overallocation")
-def list_overallocation(week: str | None = None, db: Session = Depends(get_db)):
-    return analytics.overallocation(db, week)
+def list_overallocation(week: str | None = None, as_of: date | None = None, db: Session = Depends(get_db)):
+    return analytics.overallocation(db, week, as_of)
