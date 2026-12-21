@@ -8,11 +8,12 @@
 [![CodeQL](https://github.com/tirolasca/horimetro/actions/workflows/codeql.yml/badge.svg)](https://github.com/tirolasca/horimetro/actions/workflows/codeql.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
 
-[Contexto](#contexto-do-projeto) · [Funcionalidades](#funcionalidades) · [Arquitetura](#arquitetura) · [Instalação](#instalação-e-execução) · [API](#api) · [Segurança](#segurança) · [Roadmap](#roadmap)
+[Contexto](#contexto-do-projeto) · [Funcionalidades](#funcionalidades) · [Arquitetura](#arquitetura) · [Instalação](#instalação-e-execução) · [Deploy](#deploy) · [API](#api) · [Segurança](#segurança) · [Roadmap](#roadmap)
 
 </div>
 
@@ -32,74 +33,100 @@ Em empresas de engenharia, o orçamento de um projeto é essencialmente um conju
 
 - o estouro só aparece no fechamento do mês, quando já não há o que fazer;
 - apontamentos ficam em planilhas, e o cruzamento entre orçado e realizado é manual;
-- pessoas acima da capacidade semanal passam despercebidas.
+- pessoas acima da capacidade semanal passam despercebidas;
+- não há registro de quem alterou o quê.
 
 ## Funcionalidades
 
-Tudo o que está nesta tabela **está implementado e coberto por testes automatizados** (backend) ou verificado por build, lint e testes (frontend).
+Tudo o que está nesta tabela **está implementado e coberto por testes automatizados**.
 
-| Funcionalidade | Detalhes |
+| Área | O que faz |
 |---|---|
-| Importação de CSV | Orçamento e apontamentos; aceita `,` ou `;`, datas ISO ou `dd/mm/aaaa`, decimal com vírgula; erros reportados linha a linha; reimportar não duplica |
-| Consumo por disciplina | Horas orçadas × realizadas e percentual consumido |
-| Previsão de estouro | Ritmo médio das últimas 4 semanas projetado até esgotar as horas, comparado ao fim do projeto |
-| Alertas | **Atenção** (≥ 80% ou projeção de esgotar antes do prazo) e **Crítico** (≥ 100%) |
-| Superalocação | Pessoas acima da capacidade semanal (padrão 40 h) por semana ISO |
-| Dashboard | Horímetro animado, barras de consumo, alertas, superalocação e upload por arrastar e soltar |
-| Operação | Logs estruturados em JSON, `X-Request-ID`, healthcheck com verificação do banco, limites de upload e de horas por lançamento |
+| **Consumo e previsão** | Horas orçadas × realizadas por disciplina; projeta a data em que as horas acabam com o ritmo médio das últimas 4 semanas |
+| **Alertas** | **Atenção** (≥ 80% ou projeção de esgotar antes do fim do projeto) e **Crítico** (≥ 100%) |
+| **Superalocação** | Pessoas acima da capacidade semanal (configurável por pessoa) em cada semana ISO |
+| **Gestão de dados** | Cadastro e edição de projetos, orçamento por disciplina, apontamentos (lançamento individual, filtros e paginação) e capacidade das pessoas |
+| **Importação de CSV** | Orçamento e apontamentos; `,` ou `;`, datas ISO ou `dd/mm/aaaa`, decimal com vírgula; erros linha a linha; idempotente |
+| **Exportação** | Consumo por projeto e superalocação em CSV (compatível com Excel, com proteção contra injeção de fórmulas) |
+| **Autenticação e papéis** | Login com JWT, três papéis (veja abaixo), troca de senha, bloqueio por tentativas excessivas |
+| **Multiempresa** | Cada organização enxerga somente os próprios dados; isolamento verificado por testes |
+| **Auditoria** | Registro imutável de quem criou, alterou, excluiu ou importou o quê (visível ao administrador) |
+| **Operação** | Migrations (Alembic), PostgreSQL ou SQLite, logs JSON com `X-Request-ID`, healthcheck do banco, imagens Docker sem root |
 
-O que **não** existe ainda (autenticação, usuários, multiempresa, migrations, cadastro de equipamentos) está no [Roadmap](#roadmap).
+### Papéis
+
+| Papel | Pode |
+|---|---|
+| **Leitor** | Consultar painel, projetos, apontamentos, pessoas e exportar relatórios |
+| **Gestor** | Tudo do leitor + criar/editar projetos e orçamentos, lançar/excluir apontamentos, importar CSV, ajustar capacidades |
+| **Administrador** | Tudo do gestor + excluir projetos, gerenciar usuários e ver a auditoria |
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
-    U[Navegador] -->|HTTP :8080| N[nginx<br/>frontend React]
-    N -->|/api| A[FastAPI<br/>backend]
-    A --> S[(SQLite)]
-    subgraph Backend
-      R[routers] --> V[services<br/>burn · analytics · importer]
-      V --> M[models SQLAlchemy]
+    U[Navegador] -->|HTTPS| C[Caddy<br/>TLS automático]
+    C --> N[nginx<br/>frontend React]
+    N -->|/api| A[FastAPI]
+    A --> P[(PostgreSQL)]
+    subgraph API
+      R[routers + deps<br/>autenticação e papéis] --> V[services<br/>burn · analytics · importer · audit]
+      V --> M[SQLAlchemy models]
     end
     A --- R
 ```
 
-- **`services/burn.py`** concentra as regras de negócio (consumo, previsão, status, superalocação) sem depender de banco, o que as torna fáceis de testar.
-- **`services/importer.py`** valida e grava os CSVs de forma idempotente.
-- **`services/analytics.py`** monta as consultas que alimentam os endpoints.
+```mermaid
+erDiagram
+    ORGANIZATION ||--o{ APP_USER : possui
+    ORGANIZATION ||--o{ PROJECT : possui
+    ORGANIZATION ||--o{ PERSON : possui
+    ORGANIZATION ||--o{ AUDIT_LOG : registra
+    PROJECT ||--o{ DISCIPLINE_BUDGET : orça
+    PROJECT ||--o{ TIME_ENTRY : recebe
+    PERSON ||--o{ TIME_ENTRY : lança
+```
+
+- **`services/burn.py`** concentra as regras de negócio (consumo, previsão, status, superalocação) sem depender de banco.
+- **Todo acesso a dados é filtrado pela organização do usuário autenticado**; recursos de outra organização respondem 404.
+- **O papel é lido do banco a cada requisição**, então desativar um usuário revoga o acesso imediatamente.
 
 ### Stack
 
 | Camada | Tecnologias |
 |---|---|
-| Backend | Python 3.12, FastAPI, SQLAlchemy 2.1, SQLite, Uvicorn |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2.1, Alembic, PyJWT, psycopg 3, Uvicorn |
+| Banco | PostgreSQL 17 (produção) · SQLite (desenvolvimento e testes) |
 | Frontend | React 19, TypeScript 6, Vite 8, Font Awesome 7 |
-| Qualidade | pytest, Vitest, ESLint, `tsc`, pip-audit, npm audit, CodeQL |
-| Entrega | Docker Compose, nginx, GitHub Actions, Dependabot |
+| Qualidade | pytest (SQLite e PostgreSQL), Vitest + Testing Library, ESLint, `tsc`, pip-audit, npm audit, CodeQL |
+| Entrega | Docker Compose, nginx, Caddy, GitHub Actions (CI e imagens no GHCR), Dependabot |
 
 ### Estrutura
 
 ```
 horimetro/
-├── backend/        API (app/routers, app/services, app/models.py, tests/)
-├── frontend/       Interface React (src/, testes e lint)
-├── sample-data/    CSVs fictícios de exemplo
-├── scripts/        load-sample.sh
-├── docs/           Roteiro de branches e commits
-├── .github/        CI, CodeQL, Dependabot, template de PR
-└── docker-compose.yml
+├── backend/        API (app/routers, app/services, app/models.py, migrations/, tests/)
+├── frontend/       Interface React (src/pages, src/components, testes)
+├── deploy/         Caddyfile
+├── docs/           DEPLOY.md e roteiro de branches
+├── sample-data/    CSVs fictícios
+├── scripts/        load-sample.sh, backup-db.sh
+├── .github/        CI, release, CodeQL, Dependabot
+├── docker-compose.yml        desenvolvimento
+├── docker-compose.prod.yml   produção (PostgreSQL + Caddy)
+└── render.yaml               blueprint do Render (não validado)
 ```
 
 ## Instalação e execução
 
-### Com Docker
+### Com Docker (desenvolvimento)
 
 ```bash
 docker compose up --build
-./scripts/load-sample.sh        # carrega os dados de exemplo
+./scripts/load-sample.sh      # carrega os dados de exemplo
 ```
 
-Interface em http://localhost:8080 · API e documentação interativa em http://localhost:8000/docs.
+Abra http://localhost:8080 e entre com `admin@horimetro.local` / `horimetro-dev-123` (**credencial apenas de desenvolvimento**, definida no `docker-compose.yml`). Documentação da API em http://localhost:8000/docs.
 
 ### Sem Docker
 
@@ -110,23 +137,39 @@ Pré-requisitos: Python 3.12+ e Node.js 22+.
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+alembic upgrade head
+BOOTSTRAP_ADMIN_EMAIL=admin@horimetro.local BOOTSTRAP_ADMIN_PASSWORD=horimetro-dev-123 uvicorn app.main:app --reload
 
 # frontend (outro terminal)
 cd frontend
 npm ci
-npm run dev                     # http://localhost:5173
+npm run dev                   # http://localhost:5173
 ```
 
 ### Variáveis de ambiente (backend)
 
 | Variável | Padrão | Descrição |
 |---|---|---|
-| `DATABASE_URL` | `sqlite:///./horimetro.db` | String de conexão SQLAlchemy |
+| `ENV` | `development` | Use `production` em produção (exige `SECRET_KEY` forte) |
+| `DATABASE_URL` | `sqlite:///./horimetro.db` | SQLAlchemy; aceita `postgresql://` e `postgres://` |
+| `SECRET_KEY` | aleatória em desenvolvimento | Assinatura dos tokens; **obrigatória (≥ 32 caracteres) em produção** |
+| `ACCESS_TOKEN_MINUTES` | `480` | Validade do token |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:8080` | Origens permitidas, separadas por vírgula |
-| `MAX_UPLOAD_MB` | `5` | Tamanho máximo de CSV |
-| `MAX_HOURS_PER_ENTRY` | `24` | Máximo de horas por lançamento |
+| `BOOTSTRAP_ORG_NAME` / `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` | vazio | Cria a primeira organização e o administrador, só se não houver usuários |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` | `5` / `900` | Limite de falhas de login por IP e e-mail |
+| `MAX_UPLOAD_MB` / `MAX_HOURS_PER_ENTRY` | `5` / `24` | Limites de importação e por lançamento |
 | `LOG_LEVEL` | `INFO` | Nível de log |
+
+Frontend: `VITE_API_URL` (opcional, URL da API quando não há proxy em `/api`).
+
+### Novas organizações e usuários
+
+```bash
+python -m app.cli create-org --name "Outra Empresa" --admin-email admin@outra.com
+python -m app.cli create-user --org "Outra Empresa" --email gestor@outra.com --name "Gestor" --role manager
+```
+
+Não há cadastro público: organizações são criadas por quem opera o sistema.
 
 ### Formato dos CSVs
 
@@ -142,21 +185,34 @@ projeto,disciplina,pessoa,data,horas
 Parque Solar Alfa,Elétrica,Diego Alves,2026-12-14,8
 ```
 
-Importe o orçamento antes dos apontamentos. Disciplinas precisam estar orçadas no projeto.
+## Deploy
+
+O guia completo está em [docs/DEPLOY.md](docs/DEPLOY.md). Resumo para um servidor com Docker:
+
+```bash
+cp .env.example .env            # preencha DOMAIN, SECRET_KEY, POSTGRES_PASSWORD e o administrador inicial
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Sobem PostgreSQL, API (aplica as migrations ao iniciar), frontend e Caddy com HTTPS automático. Há também um blueprint para o Render (`render.yaml`, não validado) e imagens publicadas no GHCR a cada tag `v*.*.*`.
 
 ## API
 
-| Método | Rota | Descrição |
-|---|---|---|
-| POST | `/import/budgets` | Importa orçamento (CSV) |
-| POST | `/import/time-entries` | Importa apontamentos (CSV) |
-| GET | `/projects?as_of=` | Resumo de cada projeto |
-| GET | `/projects/{id}/burn?as_of=` | Consumo e previsão por disciplina |
-| GET | `/alerts?as_of=` | Disciplinas em atenção ou críticas |
-| GET | `/overallocation?week=&as_of=` | Pessoas acima da capacidade |
-| GET | `/health` | Verifica a API e o banco |
+Todas as rotas, exceto `/health` e `/auth/login`, exigem `Authorization: Bearer <token>`. Documentação interativa em `/docs`.
 
-`as_of` (data de referência) assume hoje por padrão. Documentação interativa em `/docs`.
+| Grupo | Rotas | Papel mínimo |
+|---|---|---|
+| Auth | `POST /auth/login`, `GET /auth/me`, `POST /auth/password` | — / qualquer |
+| Painel | `GET /projects?as_of=`, `GET /projects/{id}/burn`, `GET /alerts`, `GET /overallocation` | leitor |
+| Exportação | `GET /projects/{id}/burn.csv`, `GET /overallocation.csv` | leitor |
+| Projetos | `GET /projects/{id}`, `POST /projects`, `PATCH /projects/{id}`, `PUT`/`DELETE /projects/{id}/budgets/{disciplina}` | leitor / gestor |
+| Projetos | `DELETE /projects/{id}` | administrador |
+| Apontamentos | `GET /time-entries` (filtros e paginação), `POST /time-entries`, `DELETE /time-entries/{id}` | leitor / gestor |
+| Pessoas | `GET /people`, `PATCH /people/{id}` | leitor / gestor |
+| Importação | `POST /import/budgets`, `POST /import/time-entries` | gestor |
+| Usuários | `GET`/`POST /users`, `PATCH /users/{id}` | administrador |
+| Auditoria | `GET /audit` | administrador |
+| Operação | `GET /health` | público |
 
 ## Testes e qualidade
 
@@ -165,40 +221,49 @@ cd backend  && pip install -r requirements-dev.txt && pytest
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-O workflow [CI](.github/workflows/ci.yml) executa esses passos a cada push e pull request, além de `pip-audit`, `npm audit` e o build da stack com Docker Compose. O [CodeQL](.github/workflows/codeql.yml) roda análise estática, e o Dependabot propõe atualizações semanais.
+O backend também roda contra PostgreSQL com `TEST_DATABASE_URL=postgresql://... pytest`. O workflow [CI](.github/workflows/ci.yml) executa tudo isso a cada push e pull request (inclusive migrations e testes em PostgreSQL, `pip-audit`, `npm audit` e um teste de ponta a ponta da stack Docker). O [CodeQL](.github/workflows/codeql.yml) faz análise estática e o Dependabot propõe atualizações semanais.
 
 ## Segurança
 
-Implementado:
+Implementado e testado:
 
-- dependências sem vulnerabilidades conhecidas na data da última auditoria (`pip-audit` e `npm audit`);
-- CORS restrito às origens configuradas e apenas aos métodos usados;
-- limite de tamanho de upload e de horas por lançamento;
-- containers executando sem privilégios de root e cabeçalhos de segurança no nginx;
-- logs sem corpo de requisição.
+- senhas com scrypt (biblioteca padrão), mínimo de 10 caracteres, mensagens de login que não revelam se o e-mail existe e bloqueio por tentativas excessivas;
+- tokens JWT assinados, com expiração; usuário e papel revalidados no banco a cada requisição;
+- isolamento entre organizações e controle de acesso por papel em todas as rotas;
+- validação de entradas (Pydantic), limites de upload e de horas, proteção contra injeção de fórmulas nos CSVs exportados, CORS restrito;
+- trilha de auditoria, logs sem corpo de requisição, containers sem root e cabeçalhos de segurança no nginx;
+- dependências sem vulnerabilidades conhecidas na data da última auditoria; em produção a aplicação **recusa iniciar** sem `SECRET_KEY` forte.
 
-**Limitação importante:** a aplicação **ainda não possui autenticação nem controle de acesso**. Não a exponha à internet nem a utilize com dados reais de clientes antes de implementar o item correspondente do roadmap.
+Limitações conhecidas (não implementadas):
+
+- sem recuperação de senha por e-mail, autenticação em dois fatores, renovação de token ou revogação de sessões; o token fica no `sessionStorage` do navegador;
+- o bloqueio de tentativas de login é por processo (com várias réplicas da API, use um limitador compartilhado);
+- horas são armazenadas como ponto flutuante;
+- nenhuma certificação ou revisão de segurança externa foi realizada.
 
 ## Solução de problemas
 
 | Sintoma | Causa provável |
 |---|---|
-| Interface mostra "Falha ao consultar a API" | Backend fora do ar; no modo local ele deve estar em `localhost:8000` |
-| Importação de apontamentos retorna erros de "projeto não encontrado" | O orçamento ainda não foi importado |
-| Linha rejeitada por "disciplina não orçada" | A disciplina não existe no orçamento do projeto |
-| Erro de CORS no navegador | Inclua a origem em `CORS_ORIGINS` |
+| "Não foi possível conectar à API" | API fora do ar ou `VITE_API_URL`/proxy incorretos |
+| 401 logo após entrar | Relógio do servidor desajustado ou `SECRET_KEY` diferente entre réplicas |
+| API não inicia em produção | `SECRET_KEY` ausente ou com menos de 32 caracteres |
+| Erro de CORS | Inclua a origem em `CORS_ORIGINS` |
+| Importação de apontamentos rejeitada | Orçamento ainda não importado ou disciplina não orçada no projeto |
+| 429 no login | Muitas tentativas; aguarde a janela de bloqueio (15 min por padrão) |
 
 ## Roadmap
 
-Prioridades em ordem de dependência. Nada abaixo está implementado.
+Nada abaixo está implementado.
 
-1. **Autenticação e autorização** (usuários, papéis, sessões seguras).
-2. **Migrations** (Alembic) no lugar da criação automática de tabelas e **PostgreSQL** para produção.
-3. **Multiempresa** com isolamento de dados por organização.
-4. **Auditoria de alterações** e cadastro/edição de projetos, pessoas e capacidades pela interface.
-5. **Exportação** de relatórios (CSV e PDF) e histórico de burn semana a semana.
-6. **Paginação e filtros** nas listagens.
-7. Avaliar a extensão para **horímetro de equipamentos** (horas de operação de ativos) e manutenção preventiva.
+1. Recuperação de senha por e-mail e autenticação em dois fatores.
+2. Horas como valor decimal exato ou minutos inteiros.
+3. Limitador de tentativas compartilhado (Redis) e revogação de sessões.
+4. Histórico de burn semana a semana com gráfico de evolução; relatórios em PDF.
+5. Feriados e calendário por pessoa na capacidade semanal.
+6. Notificações por e-mail ou Slack quando uma disciplina entrar em atenção.
+7. Integração com ERP ou sistema de apontamento no lugar do CSV.
+8. Avaliar a extensão para **horímetro de equipamentos** (horas de operação de ativos) e manutenção preventiva.
 
 ## Contribuição e licença
 
