@@ -55,9 +55,9 @@ def project_burn(db: Session, project: Project, today: date) -> list[dict]:
     return rows
 
 
-def project_summaries(db: Session, today: date) -> list[dict]:
+def project_summaries(db: Session, org_id: int, today: date) -> list[dict]:
     summaries = []
-    for project in db.scalars(select(Project).order_by(Project.name)):
+    for project in db.scalars(select(Project).where(Project.org_id == org_id).order_by(Project.name)):
         rows = project_burn(db, project, today)
         budget = sum(r["budget_hours"] for r in rows)
         spent = sum(r["spent_hours"] for r in rows)
@@ -77,9 +77,9 @@ def project_summaries(db: Session, today: date) -> list[dict]:
     return summaries
 
 
-def alerts(db: Session, today: date) -> list[dict]:
+def alerts(db: Session, org_id: int, today: date) -> list[dict]:
     items = []
-    for project in db.scalars(select(Project)):
+    for project in db.scalars(select(Project).where(Project.org_id == org_id)):
         for row in project_burn(db, project, today):
             if row["status"] == burn.Status.OK.value:
                 continue
@@ -93,11 +93,11 @@ def alerts(db: Session, today: date) -> list[dict]:
     return sorted(items, key=lambda r: (-_SEVERITY[burn.Status(r["status"])], -r["consumed_pct"]))
 
 
-def overallocation(db: Session, week: str | None = None, today: date | None = None) -> list[dict]:
-    query = select(Person.name, TimeEntry.date, TimeEntry.hours).join(TimeEntry)
+def overallocation(db: Session, org_id: int, week: str | None = None, today: date | None = None) -> list[dict]:
+    query = select(Person.name, TimeEntry.date, TimeEntry.hours).join(TimeEntry).where(Person.org_id == org_id)
     if today is not None:
         query = query.where(TimeEntry.date <= today)
     rows = db.execute(query).all()
-    capacity = {p.name: p.weekly_capacity for p in db.scalars(select(Person))}
+    capacity = {p.name: p.weekly_capacity for p in db.scalars(select(Person).where(Person.org_id == org_id))}
     found = burn.find_overallocation([(n, d, h) for n, d, h in rows], capacity)
     return [r for r in found if week is None or r["week"] == week]

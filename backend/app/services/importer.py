@@ -64,7 +64,7 @@ def _rows(content: bytes, required: list[str]) -> list[dict[str, str]]:
     return [{(k or "").strip().lower(): (v or "").strip() for k, v in row.items()} for row in reader]
 
 
-def import_budgets(db: Session, content: bytes) -> ImportResult:
+def import_budgets(db: Session, org_id: int, content: bytes) -> ImportResult:
     result = ImportResult()
     for line, row in enumerate(_rows(content, BUDGET_COLUMNS), start=2):
         try:
@@ -76,9 +76,9 @@ def import_budgets(db: Session, content: bytes) -> ImportResult:
                 raise ValueError("data de fim anterior ao início")
             budget_hours = _parse_hours(row["horas_orcadas"])
 
-            project = db.scalar(select(Project).where(Project.name == name))
+            project = db.scalar(select(Project).where(Project.org_id == org_id, Project.name == name))
             if project is None:
-                project = Project(name=name, start_date=start, end_date=end)
+                project = Project(org_id=org_id, name=name, start_date=start, end_date=end)
                 db.add(project)
                 db.flush()
             else:
@@ -101,12 +101,12 @@ def import_budgets(db: Session, content: bytes) -> ImportResult:
     return result
 
 
-def import_time_entries(db: Session, content: bytes) -> ImportResult:
+def import_time_entries(db: Session, org_id: int, content: bytes) -> ImportResult:
     """Idempotente: reimportar a mesma (projeto, disciplina, pessoa, data) atualiza as horas."""
     result = ImportResult()
     for line, row in enumerate(_rows(content, ENTRY_COLUMNS), start=2):
         try:
-            project = db.scalar(select(Project).where(Project.name == row["projeto"]))
+            project = db.scalar(select(Project).where(Project.org_id == org_id, Project.name == row["projeto"]))
             if project is None:
                 raise ValueError(f"projeto '{row['projeto']}' não encontrado (importe o orçamento antes)")
             discipline = row["disciplina"]
@@ -122,9 +122,9 @@ def import_time_entries(db: Session, content: bytes) -> ImportResult:
             day = _parse_date(row["data"])
             hours = _parse_hours(row["horas"], settings.MAX_HOURS_PER_ENTRY)
 
-            person = db.scalar(select(Person).where(Person.name == row["pessoa"]))
+            person = db.scalar(select(Person).where(Person.org_id == org_id, Person.name == row["pessoa"]))
             if person is None:
-                person = Person(name=row["pessoa"])
+                person = Person(org_id=org_id, name=row["pessoa"])
                 db.add(person)
                 db.flush()
 
