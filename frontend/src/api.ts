@@ -18,7 +18,7 @@ export const api = {
   projects: (d: string) => get<Summary[]>(`/projects?as_of=${d}`),
   burn: (id: number, d: string) => get<Burn[]>(`/projects/${id}/burn?as_of=${d}`),
   alerts: (d: string) => get<Burn[]>(`/alerts?as_of=${d}`),
-  overallocation: () => get<Over[]>(`/overallocation`),
+  overallocation: (d: string) => get<Over[]>(`/overallocation?as_of=${d}`),
   async upload(kind: "budgets" | "time-entries", file: File): Promise<ImportResult> {
     const body = new FormData();
     body.append("file", file);

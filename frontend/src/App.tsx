@@ -5,6 +5,7 @@ import {
   faPersonCircleExclamation, faRotate, faTriangleExclamation, faDiagramProject, faBellSlash,
 } from "@fortawesome/free-solid-svg-icons";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import { fmtDate, nf, odometerDigits, todayISO } from "./format";
 import { api, type Burn, type ImportResult, type Over, type Status, type Summary } from "./api";
 
 const STATUS: Record<Status, { label: string; icon: IconDefinition }> = {
@@ -12,9 +13,6 @@ const STATUS: Record<Status, { label: string; icon: IconDefinition }> = {
   attention: { label: "Atenção", icon: faTriangleExclamation },
   critical: { label: "Crítico", icon: faFire },
 };
-const nf = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
-const fmtDate = (iso: string | null) => (iso ? new Date(iso + "T12:00:00").toLocaleDateString("pt-BR") : "sem ritmo");
-const today = () => new Date().toISOString().slice(0, 10);
 
 function Badge({ status }: { status: Status }) {
   return (
@@ -25,11 +23,10 @@ function Badge({ status }: { status: Status }) {
 }
 
 /** Horímetro: dígitos que rolam até o valor, é o ponto de destaque da tela. */
-function Odometer({ value, digits = 5 }: { value: number; digits?: number }) {
-  const text = String(Math.round(value)).padStart(digits, "0").slice(-digits);
+function Odometer({ value }: { value: number }) {
   return (
-    <div className="odometer" aria-label={`${nf.format(value)} horas`}>
-      {text.split("").map((d, i) => (
+    <div className="odometer" role="img" aria-label={`${nf.format(value)} horas`}>
+      {odometerDigits(value).map((d, i) => (
         <span className="digit" key={i} aria-hidden>
           <span className="strip" style={{ transform: `translateY(-${Number(d)}em)`, transitionDelay: `${i * 120}ms` }}>
             {"0123456789".split("").map((n) => <span key={n}>{n}</span>)}
@@ -77,7 +74,7 @@ function Drop({ label, hint, onFile }: { label: string; hint: string; onFile: (f
 }
 
 export default function App() {
-  const [asOf, setAsOf] = useState(today());
+  const [asOf, setAsOf] = useState(todayISO());
   const [projects, setProjects] = useState<Summary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [burn, setBurn] = useState<Burn[]>([]);
@@ -90,7 +87,7 @@ export default function App() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, a, o] = await Promise.all([api.projects(asOf), api.alerts(asOf), api.overallocation()]);
+      const [p, a, o] = await Promise.all([api.projects(asOf), api.alerts(asOf), api.overallocation(asOf)]);
       setProjects(p); setAlerts(a); setOver(o); setError(null);
       const id = p.find((x) => x.id === selected)?.id ?? p[0]?.id ?? null;
       setSelected(id);
@@ -102,11 +99,17 @@ export default function App() {
     }
   }, [asOf, selected]);
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [asOf]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [asOf]);
 
   const pick = async (id: number) => {
     setSelected(id);
-    setBurn(await api.burn(id, asOf));
+    try {
+      setBurn(await api.burn(id, asOf));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erro inesperado");
+    }
   };
 
   const send = async (kind: "budgets" | "time-entries", file: File) => {
@@ -159,9 +162,9 @@ export default function App() {
       <main className="grid">
         <section className="panel wide">
           <h2>Consumo por disciplina</h2>
-          <div className="chips" role="tablist">
+          <div className="chips" role="group" aria-label="Projetos">
             {projects.map((p) => (
-              <button key={p.id} role="tab" aria-selected={p.id === selected} className={`chip ${p.id === selected ? "on" : ""}`} onClick={() => pick(p.id)}>
+              <button key={p.id} aria-pressed={p.id === selected} className={`chip ${p.id === selected ? "on" : ""}`} onClick={() => pick(p.id)}>
                 <i className={`dot ${p.status}`} /> {p.name}
               </button>
             ))}

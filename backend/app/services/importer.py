@@ -7,6 +7,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import settings
 from ..models import DisciplineBudget, Person, Project, TimeEntry
 
 BUDGET_COLUMNS = ["projeto", "inicio", "fim", "disciplina", "horas_orcadas"]
@@ -33,13 +34,15 @@ def _parse_date(value: str) -> date:
     raise ValueError(f"data inválida: '{value}'")
 
 
-def _parse_hours(value: str) -> float:
+def _parse_hours(value: str, max_hours: float | None = None) -> float:
     try:
         hours = float(value.strip().replace(",", "."))
     except ValueError:
         raise ValueError(f"horas inválidas: '{value}'") from None
     if hours <= 0:
         raise ValueError(f"horas devem ser maiores que zero: '{value}'")
+    if max_hours is not None and hours > max_hours:
+        raise ValueError(f"horas acima do limite de {max_hours:g} h por lançamento: '{value}'")
     return hours
 
 
@@ -116,7 +119,8 @@ def import_time_entries(db: Session, content: bytes) -> ImportResult:
                 raise ValueError(f"disciplina '{discipline}' não orçada no projeto '{project.name}'")
             if not row["pessoa"]:
                 raise ValueError("pessoa é obrigatória")
-            day, hours = _parse_date(row["data"]), _parse_hours(row["horas"])
+            day = _parse_date(row["data"])
+            hours = _parse_hours(row["horas"], settings.MAX_HOURS_PER_ENTRY)
 
             person = db.scalar(select(Person).where(Person.name == row["pessoa"]))
             if person is None:
