@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend (pytest, pip-audit)
+    name: Backend (pytest em SQLite, pip-audit)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,6 +31,41 @@ jobs:
       - run: pytest -q
       - name: Vulnerabilidades conhecidas nas dependências
         run: pip-audit -r requirements.lock
+
+  backend-postgres:
+    name: Backend (migrations e pytest em PostgreSQL)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: horimetro
+          POSTGRES_PASSWORD: horimetro
+          POSTGRES_DB: horimetro
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U horimetro" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://horimetro:horimetro@localhost:5432/horimetro
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Migrations (upgrade, check, downgrade, upgrade)
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic downgrade base
+          alembic upgrade head
+      - name: Testes contra PostgreSQL
+        run: TEST_DATABASE_URL="$DATABASE_URL" pytest -q --ignore=tests/test_migrations.py
 
   frontend:
     name: Frontend (typecheck, lint, test, build, audit)
@@ -53,16 +88,18 @@ jobs:
       - run: npm audit --audit-level=high
 
   docker:
-    name: Docker Compose (build e healthcheck)
+    name: Docker Compose (build, healthcheck e login)
     runs-on: ubuntu-latest
-    needs: [backend, frontend]
+    needs: [backend, backend-postgres, frontend]
     steps:
       - uses: actions/checkout@v7
       - run: docker compose build
       - name: Sobe a stack e espera ficar saudável
         run: |
-          docker compose up -d --wait --wait-timeout 90
+          docker compose up -d --wait --wait-timeout 120
           curl -fsS http://localhost:8080/api/health
+      - name: Login e carga dos dados de exemplo pelo nginx
+        run: API_URL=http://localhost:8080/api ./scripts/load-sample.sh
       - if: failure()
         run: docker compose logs
       - if: always()
